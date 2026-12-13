@@ -1,0 +1,20 @@
+# Runtime dependencies of the API image (docker/backend.Dockerfile), pinned to the versions the model package was
+# trained with. A pickled scikit-learn / LightGBM package must be loaded by the same library versions, so update these
+# pins whenever you retrain with different versions (tests/test_integration.py checks them against your environment).
+numpy==2.5.4
+pandas==3.1.1
+pyarrow==26.0.1
+scipy==1.18.1
+scikit-learn==1.9.1
+lightgbm==4.7.0
+joblib==1.6.0
+threadpoolctl==3.8.0
+pydantic==2.14.3
+PyYAML==6.0.3
+requests==2.34.2
+sgp4==2.27
+fastapi==0.162.5
+starlette==1.10.0
+uvicorn[standard]==0.54.0
+SQLAlchemy==2.1.8
+psycopg[binary]==3.3.9

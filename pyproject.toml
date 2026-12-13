@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]  # 77+ reads the SPDX `license` string below
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sw5"
+version = "0.1.0"
+description = "SW-5: research-oriented satellite conjunction risk prediction from ESA CDM time series"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+  "numpy>=2.0",
+  "pandas>=3.0",  # 3.x parses floats with round-trip precision by default (asserted in tests)
+  "pyarrow>=15",
+  "scipy>=1.12",
+  "pydantic>=2.6",
+  "pyyaml>=6",
+  "requests>=2.31",
+]
+
+[project.optional-dependencies]
+# Phase 1-3: data processing, classical ML, reporting
+ml = ["scikit-learn>=1.4", "lightgbm>=4.3", "matplotlib>=3.8", "mlflow>=2.12", "shap>=0.45"]
+# Phase 4: sequence models (CPU wheels are fine for this dataset size)
+dl = ["torch>=2.4"]
+# Phase 6: supplementary orbital mechanics
+orbital = ["sgp4>=2.23"]
+# Phase 7: API. Serving needs only the model libraries (`serve`) and SGP4 (`orbital`):
+#   pip install -e ".[serve,orbital,api]"     (the Docker image pins these in docker/requirements-api.txt)
+serve = ["scikit-learn>=1.4", "lightgbm>=4.3"]
+api = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "sqlalchemy>=2.0", "psycopg[binary]>=3.1"]
+dev = ["pytest>=8", "pypdf>=4", "httpx>=0.27"]
+
+[tool.setuptools.packages.find]
+include = ["ml*", "orbital_engine*", "backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "realdata: requires the downloaded + ingested ESA dataset (skipped automatically if absent)",
+]
+filterwarnings = [
+  # Starlette 1.x nudges TestClient users towards httpx2; httpx is what FastAPI documents and installs
+  "ignore:Using `httpx` with `starlette.testclient`",
+]

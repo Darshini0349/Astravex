@@ -1,0 +1,39 @@
+# Phase 3 experiment configuration. Hyperparameters are fixed a priori (no tuning on test folds).
+
+seed: 42
+
+protocol:
+  s2_repeats_used: 5          # of the 10 stored S2 repeats (5 x 5 = 25 outer folds per model)
+  inner_folds: 3              # inner StratifiedGroupKFold for calibration + threshold selection
+  calibration: isotonic       # isotonic | sigmoid -- fitted on inner out-of-fold scores only
+  threshold_metric: f2        # decision threshold maximises F2 on inner out-of-fold calibrated probabilities
+  bootstrap_samples: 1000     # paired cluster bootstrap (clusters = chaser groups) for differences vs LRP
+
+regression:
+  # Floor handling candidates (methodology.md section 2). Metrics on the clipped scale use clip_eval.
+  clip_eval: -10.0            # below 1e-10 the exact value is operationally irrelevant; -30 is a sentinel
+  target_variants: [raw, clip, delta]   # raw = -30 floor kept; clip = max(y, clip_eval); delta = clip(y) - clip(latest)
+  # EXPLORATORY (added after the S1 smoke run showed L2 predictions rarely reach -6): absolute-error objective,
+  # i.e. conditional median, motivated by the bimodal outcome (risk stays high or collapses to the floor).
+  exploratory_variants: [clip_l1, delta_l1]
+
+models:
+  logistic_regression:
+    C: 0.1
+    max_iter: 2000
+  random_forest:
+    n_estimators: 300
+    min_samples_leaf: 3
+    max_features: sqrt
+    n_jobs: -1
+  lightgbm:
+    n_estimators: 400
+    learning_rate: 0.03
+    num_leaves: 15
+    min_child_samples: 20
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.5
+    reg_lambda: 1.0
+    n_jobs: -1
+    verbose: -1

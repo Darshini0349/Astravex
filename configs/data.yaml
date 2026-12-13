@@ -1,0 +1,70 @@
+# SW-5 data configuration. Every scientific constant here is cited; change values here, not in code.
+
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  model_ready_dir: data/model_ready
+  external_dir: data/external
+  research_dir: research
+
+esa_kelvins:
+  zenodo_record: 4463683
+  doi: 10.5281/zenodo.4463683
+  license: CC-BY-4.0
+  url: "https://zenodo.org/api/records/4463683/files/Collision%20Avoidance%20Challenge%20-%20Dataset.zip/content"
+  archive_name: "Collision Avoidance Challenge - Dataset.zip"
+  archive_md5: d19dc8875229f2f6893253c38adddc87   # published by Zenodo for this record
+  archive_bytes: 221128642
+  raw_subdir: esa_kelvins
+  extracted_root: "extracted/Collision Avoidance Challenge - Dataset"
+  files:
+    # logical name -> path relative to extracted_root
+    train: kelvins_competition_data/train_data.csv
+    test: kelvins_competition_data/test_data.csv
+    test_private: kelvins_competition_data/test_data_private.csv
+    raw_2015_2019: raw_data/raw_data_2015-2019.gz
+  nested_zips:
+    - kelvins_competition_data/train_data.zip
+
+# Problem definition (ESA Kelvins challenge; Uriot et al., Astrodynamics 6:121-140, 2021)
+problem:
+  # Inputs: only CDMs with time_to_tca >= cutoff_days (manoeuvre planning needs >= 2 days lead time).
+  cutoff_days: 2.0
+  # Target validity: competition test events required the final CDM within 1 day of TCA.
+  final_cdm_max_time_to_tca_days: 1.0
+  # High-risk class: final log10(Pc) >= -6 (notification threshold; Uriot et al. 2021, Sec. 2-3).
+  high_risk_log10_threshold: -6.0
+  # Floor present in the data: log10(Pc) is stored as exactly -30 for negligible risk (verified in dataset_report.md).
+  risk_floor_log10: -30.0
+  # Competition clipping of low-risk predictions (Uriot et al. 2021): -6 - epsilon.
+  competition_clip_value: -6.001
+
+# Public daily space-weather history, used ONLY to infer approximate event dates for the chronological split.
+# Never used as a model input. Validation evidence: research/model_ready_report.md, section "Dating".
+space_weather:
+  url: "https://celestrak.org/SpaceData/SW-All.csv"
+  subdir: celestrak_space_weather
+  file: SW-All.csv
+
+dating:
+  window_start: "2014-12-20"   # ESA data covers CDMs of 2015-2019 (Zenodo record description)
+  window_end: "2020-01-10"
+  f10_tolerance: 1.5           # ESA F10 vs CelesTrak F10.7_OBS (ESA SSN/AP match ISN/AP_AVG exactly)
+  min_score: 0.8               # share of an event's CDMs consistent with the best TCA estimate
+  max_tca_span_days: 1         # equally good TCA candidates may span at most this many days
+
+features:
+  diluted_mahalanobis_threshold: 0.01   # below this, Pc sits in the dilution regime (dataset investigations)
+
+splits:
+  seed: 42
+  s2_n_folds: 5
+  s2_n_repeats: 10
+  s3_n_folds: 5
+  s4_test_years: [2016, 2017, 2018]   # expanding window: train on all dated events before each test year
+  s4_embargo_days: 3                  # dating uncertainty (+-1 d) + 2-day prediction horizon
+  # Probable same-chaser grouping (same mission, near-identical chaser orbit at first CDM)
+  chaser_group_tolerance:
+    sma_km: 0.05
+    inc_deg: 0.001
+    ecc: 1.0e-5

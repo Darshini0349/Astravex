@@ -1,0 +1,49 @@
+# --- Data: never commit datasets (size + licensing; restricted sources must never be pushed) ---
+data/raw/**
+data/processed/**
+data/model_ready/**
+data/external/**
+data/experiments/**
+data/app/**
+!data/**/.gitkeep
+!data/README.md
+
+# --- Models / experiment tracking ---
+ml/saved_models/**
+!ml/saved_models/.gitkeep
+mlruns/
+mlartifacts/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+build/
+dist/
+
+# --- Frontend ---
+node_modules/
+frontend/dist/
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# landing-page offline snapshot of live orbit data (Space-Track data stays local)
+frontend/public/data/

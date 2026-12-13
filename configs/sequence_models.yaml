@@ -1,0 +1,39 @@
+# Phase 4 sequence-model configuration. Hyperparameters are fixed a priori (no tuning on test folds).
+# The protocol is identical to Phase 3 (configs/baselines.yaml): inner grouped OOF -> isotonic calibration + F2 threshold.
+
+seed: 42
+
+protocol:
+  splits: [S1, S2]            # docs/architecture.md: advanced comparison under the identical S1/S2 protocol
+  s2_repeats_used: 1          # of the 10 stored S2 repeats (CPU budget: ~8 min per fold for 3 networks);
+                              # paired intervals use repeat 0, as in Phase 3. Raise for across-repeat spread.
+  inner_folds: 3
+  calibration: isotonic
+  bootstrap_samples: 1000
+
+training:
+  epochs: 20
+  batch_size: 128
+  learning_rate: 0.002
+  weight_decay: 0.0001
+  grad_clip_norm: 1.0
+  pos_weight_cap: 50.0        # BCE weight of positives = min(neg/pos of THIS training fold, cap)
+  regression_weight: 0.5      # loss = BCE(high risk) + w * Huber(delta target)
+  huber_delta: 1.0            # dex; Huber behaves like L1 for large errors (bimodal outcomes, see baseline report)
+  regression_clip: -10.0      # delta target = max(y, clip) - max(latest input risk, clip), as the Phase 3 `delta` variant
+  input_clip: 8.0             # standardised step values are clipped to +-input_clip
+
+models:
+  gru:
+    hidden: 64
+    layers: 1
+    dropout: 0.2
+  lstm:
+    hidden: 64
+    layers: 1
+    dropout: 0.2
+  tcn:                        # receptive field 1 + 2*(k-1)*(2^levels - 1) = 29 steps >= longest history (17)
+    channels: 64
+    levels: 3
+    kernel_size: 3
+    dropout: 0.2

@@ -1,0 +1,70 @@
+# SW-5 stack: PostgreSQL + API + dashboard. Quick start (see README, "Deployment"):
+#   cp .env.example .env          # set POSTGRES_PASSWORD and SW5_API_KEY
+#   docker compose up -d --build
+#   docker compose run --rm api python -m backend.app.cli bootstrap    # load + score the ESA events (3-6 min)
+#   open http://localhost:8080
+# The ESA data (data/) and the model packages (ml/saved_models/) are produced locally and mounted read-only.
+name: sw5
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sw5}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-sw5}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: sw5-api:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SW5_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sw5}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sw5}
+      SW5_API_KEY: ${SW5_API_KEY:-}
+      SW5_MODEL_VERSION: ${SW5_MODEL_VERSION:-}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+      # Most CPU threads that model training may use (`n_jobs: -1` resolves to it); .env.example says why it is low.
+      LOKY_MAX_CPU_COUNT: ${LOKY_MAX_CPU_COUNT:-2}
+      # CelesTrak downloads (active satellites, SATCAT, SOCRATES) are kept here, so restarts and rebuilds reuse
+      # them instead of downloading unchanged data again, which CelesTrak asks clients not to do
+      SW5_LIVE_CACHE_DIR: /app/cache/live
+      # optional: a personal Space-Track.org account adds debris, rocket bodies and dead satellites to the live sky
+      SPACETRACK_USERNAME: ${SPACETRACK_USERNAME:-}
+      SPACETRACK_PASSWORD: ${SPACETRACK_PASSWORD:-}
+      # Alerts: checked every 15 min; Telegram is used only when both values are set in .env.
+      SW5_ALERT_INTERVAL_S: ${SW5_ALERT_INTERVAL_S:-900}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./data:/app/data:ro
+      - ./ml/saved_models:/app/ml/saved_models:ro
+      - livecache:/app/cache
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    image: sw5-web:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${SW5_WEB_PORT:-8080}:80"
+
+volumes:
+  pgdata:
+  livecache:

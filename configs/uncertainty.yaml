@@ -1,0 +1,55 @@
+# Phase 5: calibration, conformal intervals, out-of-distribution (OOD) check, decision policy, and the deployable
+# model package (ml/serving/package.py). Everything is fitted on training folds only; values are fixed a priori.
+
+seed: 42
+
+classifier:
+  model: lightgbm             # lightgbm | random_forest | lrp_calibrated  (specs and hyperparameters: configs/baselines.yaml)
+  inner_folds: 3              # inner grouped OOF scores -> calibration + F2 threshold (same protocol as Phase 3)
+  calibration: isotonic
+
+regression:                   # conformalised quantile regression (CQR; Romano, Patterson & Candes 2019)
+  clip: -10.0                 # clipped scale, as in Phase 3: below 1e-10 the exact value is operationally irrelevant
+  target: delta               # quantiles of clip(y) - clip(latest input risk), shifted back by the latest risk
+  alpha: 0.10                 # nominal miscoverage -> 90% prediction intervals
+  calibration_folds: 5        # grouped K-fold out-of-fold conformity scores on the training data
+  # Mondrian bins on the clipped LATEST INPUT risk (known at prediction time): floor | (-10,-8) | [-8,-6) | [-6,-4) | >= -4.
+  # A single global quantile is ~0 because ~80% of targets sit at the floor and are predicted exactly.
+  mondrian_edges: [-8.0, -6.0, -4.0]
+  min_bin_size: 50            # smaller bins are pooled with their risk neighbours (ml/explainability/conformal.py)
+  lightgbm:
+    n_estimators: 300
+    learning_rate: 0.03
+    num_leaves: 15
+    min_child_samples: 20
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.5
+    reg_lambda: 1.0
+    n_jobs: -1
+    verbose: -1
+
+ood:                          # range check: training-data quantiles of physically meaningful inputs
+  quantiles: [0.001, 0.999]
+  max_missing_fraction: 0.6   # share of all features missing above this -> OOD
+  features:
+    - last_risk
+    - last_max_risk_estimate
+    - hist_log10_miss_distance_last
+    - hist_log10_mahalanobis_last
+    - last_relative_speed
+    - last_time_to_tca
+    - seq_n_input_cdms
+    - hist_log10_c_cov_det_last
+    - hist_log10_t_cov_det_last
+
+policy:                       # methodology.md section 6; research decision support, never a manoeuvre command
+  manoeuvre_threshold_log10: -6.0     # tau: the ESA challenge high-risk threshold (configs/data.yaml)
+  escalate_on_ood: true               # OOD input -> REVIEW REQUIRED
+  escalate_on_classifier_alarm: true  # NO-MANOEUVRE becomes REVIEW REQUIRED when the calibrated classifier flags high risk
+
+evaluation:                   # python -m ml.explainability.run
+  splits: [S1, S2, S4]
+  s2_repeats_used: 1
+  bootstrap_samples: 1000
+  top_features: 15

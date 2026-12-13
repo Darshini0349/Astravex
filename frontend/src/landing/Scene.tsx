@@ -1,19 +1,21 @@
-// The landing page's 3-D scene (React Three Fiber). Earth from NASA imagery with a day/night shader, every tracked object
+// The landing page's 3-D scene (React Three Fiber). Earth from NASA imagery (Blue/Black Marble, real clouds, 4k), every tracked object
 // as one Points draw call (positions from our SGP4 API, moved on their orbital planes in the shader), a real
 // Manoeuvre-level pair dramatised up close, and a camera that follows the page scroll.
 import { Html, Line } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Bloom, ChromaticAberration, EffectComposer, Noise, Vignette } from "@react-three/postprocessing";
+import { Bloom, EffectComposer, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { ToneMappingMode } from "postprocessing";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
+import { satellite } from "../lib/spacecraft";
 import type { Sky, Story } from "./data";
 import { EARTH_KM } from "./data";
 import { onQuality, story } from "./store";
 
 // ------------------------------------------------------------------------------------------------ assets
 
-interface Assets { day: THREE.Texture; night: THREE.Texture; water: THREE.Texture; clouds: THREE.Texture; glow: THREE.Texture; ring: THREE.Texture; nebula: THREE.Texture[] }
+interface Assets { day: THREE.Texture; night: THREE.Texture; water: THREE.Texture; clouds: THREE.Texture; glow: THREE.Texture; hex: THREE.Texture; burst: THREE.Texture; nebula: THREE.Texture[] }
 let assets: Assets | null = null;
 
 function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void): THREE.Texture {
@@ -32,45 +34,53 @@ const radial = (stops: [number, string][]) => (g: CanvasRenderingContext2D, s: n
   g.fillRect(0, 0, s, s);
 };
 
-// periodic value noise for clouds that wrap around the globe without a seam
-function cloudTexture(w: number): THREE.Texture {
-  const h = w / 2;
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const g = c.getContext("2d")!;
-  const img = g.createImageData(w, h);
-  const hash = (x: number, y: number, z: number) => {
-    const n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-    return n - Math.floor(n);
-  };
-  const smooth = (t: number) => t * t * (3 - 2 * t);
-  const noise = (x: number, y: number, z: number) => {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-    const xf = smooth(x - xi), yf = smooth(y - yi), zf = smooth(z - zi);
-    let v = 0;
-    for (let dx = 0; dx < 2; dx++) for (let dy = 0; dy < 2; dy++) for (let dz = 0; dz < 2; dz++)
-      v += hash(xi + dx, yi + dy, zi + dz) * (dx ? xf : 1 - xf) * (dy ? yf : 1 - yf) * (dz ? zf : 1 - zf);
-    return v;
-  };
-  for (let j = 0; j < h; j++) {
-    const lat = (j / h - 0.5) * Math.PI;
-    const band = 0.75 + 0.25 * Math.cos(lat * 6); // cloud belts
-    for (let i = 0; i < w; i++) {
-      const lon = (i / w) * Math.PI * 2;
-      const x = Math.cos(lon) * Math.cos(lat), y = Math.sin(lon) * Math.cos(lat), z = Math.sin(lat);
-      let v = 0, a = 0.5, f = 2.2;
-      for (let o = 0; o < 5; o++, a *= 0.5, f *= 2.1) v += a * noise(x * f + 11, y * f + 7, z * f + 3);
-      const cl = Math.max(0, Math.min(1, (v * band - 0.42) * 3.2));
-      const k = (j * w + i) * 4;
-      img.data[k] = img.data[k + 1] = img.data[k + 2] = cl * 255;
-      img.data[k + 3] = 255;
+// a soft hexagonal aperture ghost, and a thin starburst for the Sun
+function hexTexture(): THREE.Texture {
+  return canvasTexture(128, (g, s) => {
+    g.beginPath();
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2 + Math.PI / 6; g.lineTo(s / 2 + Math.cos(a) * s * 0.42, s / 2 + Math.sin(a) * s * 0.42); }
+    g.closePath();
+    const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s * 0.45);
+    gr.addColorStop(0, "rgba(255,255,255,0.35)");
+    gr.addColorStop(1, "rgba(255,255,255,0.9)");
+    g.fillStyle = gr;
+    g.fill();
+  });
+}
+function burstTexture(): THREE.Texture {
+  return canvasTexture(512, (g, s) => {
+    g.translate(s / 2, s / 2);
+    g.globalCompositeOperation = "lighter";
+    for (let k = 0; k < 12; k++) {
+      g.save();
+      g.rotate((k / 12) * Math.PI * 2 + (k % 2) * 0.08);
+      const len = s * (k % 3 === 0 ? 0.5 : 0.3);
+      const gr = g.createLinearGradient(0, 0, len, 0);
+      gr.addColorStop(0, "rgba(255,240,215,0.9)");
+      gr.addColorStop(1, "rgba(255,240,215,0)");
+      g.fillStyle = gr;
+      g.beginPath(); g.moveTo(0, -1.4); g.lineTo(len, 0); g.lineTo(0, 1.4); g.fill();
+      g.restore();
     }
-  }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
+  });
+}
+
+const prep = (t: THREE.Texture, srgb: boolean) => {
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = 16; // clamped by three to the GPU maximum
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
   t.wrapS = THREE.RepeatWrapping;
   return t;
+};
+
+/** NASA Blue Marble / Black Marble / cloud cover at 4k, fetched after the first frames (high quality only). */
+let hdP: Promise<Pick<Assets, "day" | "night" | "clouds">> | null = null;
+export function loadHd() {
+  const loader = new THREE.TextureLoader();
+  hdP ??= Promise.all([loader.loadAsync("/textures/earth_day_4k.jpg"), loader.loadAsync("/textures/earth_night_4k.jpg"), loader.loadAsync("/textures/earth_clouds_4k.jpg")])
+    .then(([day, night, clouds]) => ({ day: prep(day, true), night: prep(night, true), clouds: prep(clouds, false) }));
+  return hdP;
 }
 
 /** Load textures and make the procedural ones; `onStep` reports progress 0 … 1. */
@@ -82,23 +92,21 @@ export async function preload(low: boolean, onStep: (f: number) => void): Promis
   const step = () => onStep(++done / 4);
   const load = (url: string, srgb: boolean) =>
     loader.loadAsync(url).then((t) => {
-      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-      t.anisotropy = 4;
+      prep(t, srgb);
       step();
       return t;
     });
-  const [day, night, water] = await Promise.all([
+  const [day, night, water, clouds] = await Promise.all([
     load(`/textures/earth_day_${size}.jpg`, true),
     load(`/textures/earth_night_${size}.jpg`, true),
     load(`/textures/earth_water_${size}.png`, false),
+    load("/textures/earth_clouds_2k.jpg", false), // real cloud cover (NASA Blue Marble)
   ]);
-  await new Promise((r) => setTimeout(r, 0));
-  const clouds = cloudTexture(low ? 512 : 1024);
-  step();
   assets = {
     day, night, water, clouds,
+    hex: hexTexture(),
+    burst: burstTexture(),
     glow: canvasTexture(256, radial([[0, "rgba(255,250,235,1)"], [0.12, "rgba(255,235,190,0.9)"], [0.35, "rgba(255,190,120,0.25)"], [1, "rgba(0,0,0,0)"]])),
-    ring: canvasTexture(256, radial([[0, "rgba(0,0,0,0)"], [0.62, "rgba(0,0,0,0)"], [0.7, "rgba(120,180,255,0.35)"], [0.78, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]])),
     nebula: ["rgba(11,79,184,0.55)", "rgba(30,143,255,0.45)", "rgba(34,211,238,0.3)", "rgba(139,92,246,0.22)"].map((c) =>
       canvasTexture(256, radial([[0, c], [0.5, c.replace(/[\d.]+\)$/, "0.12)")], [1, "rgba(0,0,0,0)"]]))),
   };
@@ -193,15 +201,21 @@ function Rig() {
 
 // ------------------------------------------------------------------------------------------------ space
 
+const MW_AXIS = new THREE.Vector3(0.35, 0.85, -0.4).normalize();
+
 function Stars({ count }: { count: number }) {
   const geo = useMemo(() => {
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3), size = new Float32Array(count), tint = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      const v = new THREE.Vector3().randomDirection().multiplyScalar(i % 3 === 0 ? 90 + Math.random() * 60 : 300 + Math.random() * 300);
+      const v = new THREE.Vector3().randomDirection();
+      const band = i % 5 < 2; // about 40% of stars crowd a tilted plane: the Milky Way
+      if (band) v.applyAxisAngle(MW_AXIS, 0).sub(MW_AXIS.clone().multiplyScalar(v.dot(MW_AXIS) * (1 - 0.12 * Math.random()))).normalize();
+      v.multiplyScalar(i % 3 === 0 ? 90 + Math.random() * 60 : 300 + Math.random() * 300);
       pos.set([v.x, v.y, v.z], i * 3);
-      size[i] = Math.pow(Math.random(), 6) * 3.2 + 0.6;
-      tint[i] = Math.random();
+      size[i] = band ? 0.5 + Math.random() * 0.5 : Math.pow(Math.random(), 5) * 1.5 + 0.5;
+      const r = Math.random();
+      tint[i] = r < 0.1 ? 0 : r < 0.18 ? 1 : 0.5; // blue-white, orange, white
     }
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("aSize", new THREE.BufferAttribute(size, 1));
@@ -212,11 +226,11 @@ function Stars({ count }: { count: number }) {
     uniforms: { uTime: { value: 0 }, uPx: { value: 1 } },
     vertexShader: `attribute float aSize; attribute float aTint; uniform float uTime; uniform float uPx; varying vec3 vC; varying float vA;
       void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*mv;
-        float tw = 0.75 + 0.25*sin(uTime*(0.6+aTint*2.3) + aTint*40.);
-        gl_PointSize = aSize*uPx*tw; vA = tw;
-        vC = mix(vec3(0.7,0.8,1.0), vec3(1.0,0.86,0.7), aTint); }`,
+        float tw = 0.9 + 0.1*sin(uTime*(0.6+aSize*2.3) + position.x);
+        gl_PointSize = aSize*uPx; vA = tw * (0.35 + 0.4*aSize);
+        vC = aTint < 0.25 ? vec3(0.78,0.86,1.0) : aTint > 0.75 ? vec3(1.0,0.8,0.6) : vec3(1.0,0.98,0.95); }`,
     fragmentShader: `varying vec3 vC; varying float vA; void main(){ float d = length(gl_PointCoord-0.5); if(d>0.5) discard;
-        gl_FragColor = vec4(vC*1.6, smoothstep(0.5,0.0,d)*vA); }`,
+        gl_FragColor = vec4(vC*1.3, smoothstep(0.5,0.1,d)*vA); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }), []);
   const { gl } = useThree();
@@ -230,7 +244,7 @@ function Stars({ count }: { count: number }) {
 function Nebula() {
   const group = useRef<THREE.Group>(null);
   const sprites = useMemo(() => assets!.nebula.map((tex, i) => {
-    const m = new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 });
+    const m = new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.1 });
     const s = new THREE.Sprite(m);
     const dir = new THREE.Vector3(Math.cos(i * 1.7 + 0.4), Math.sin(i * 0.9) * 0.5 - 0.1, Math.sin(i * 1.7 + 0.4) - 0.6).normalize();
     s.position.copy(dir.multiplyScalar(420));
@@ -245,15 +259,14 @@ function Nebula() {
 }
 
 function Sun() {
-  const { scene } = useThree();
+  const { scene, camera } = useThree();
+  const burst = useRef<THREE.Sprite>(null);
   useEffect(() => {
     const flare = new Lensflare();
     const a = assets!;
-    flare.addElement(new LensflareElement(a.glow, 420, 0, new THREE.Color(1, 0.95, 0.85)));
-    flare.addElement(new LensflareElement(a.ring, 120, 0.45, new THREE.Color(0.5, 0.7, 1)));
-    flare.addElement(new LensflareElement(a.glow, 50, 0.65, new THREE.Color(0.6, 0.8, 1)));
-    flare.addElement(new LensflareElement(a.ring, 180, 0.85, new THREE.Color(0.45, 0.6, 1)));
-    flare.addElement(new LensflareElement(a.glow, 70, 1.0, new THREE.Color(1, 0.7, 0.5)));
+    flare.addElement(new LensflareElement(a.glow, 380, 0, new THREE.Color(1, 0.95, 0.86)));
+    flare.addElement(new LensflareElement(a.hex, 34, 0.55, new THREE.Color(0.07, 0.07, 0.06)));
+    flare.addElement(new LensflareElement(a.hex, 22, 0.8, new THREE.Color(0.06, 0.05, 0.04)));
     flare.position.copy(SUN_W).multiplyScalar(900);
     scene.add(flare);
     return () => {
@@ -261,12 +274,29 @@ function Sun() {
       flare.dispose();
     };
   }, [scene]);
+  const toSun = useMemo(() => new THREE.Vector3(), []);
+  useFrame((s) => {
+    if (!burst.current) return;
+    // starburst while the Sun sits just past the Earth's limb, as seen from the camera (sunrise)
+    const cam = camera.position;
+    toSun.copy(SUN_W).multiplyScalar(900).sub(cam).normalize();
+    const b = -cam.dot(toSun), c = cam.lengthSq() - 1.02;
+    const graze = b > 0 ? Math.sqrt(Math.max(0, b * b - c)) / Math.max(b, 1e-3) : 1; // 0 when the line of sight skims the limb
+    const k = 1 - smooth(0.0, 0.35, graze);
+    const m = burst.current.material as THREE.SpriteMaterial;
+    m.opacity = 0.12 + 0.45 * k;
+    m.rotation = s.clock.elapsedTime * 0.02;
+    burst.current.scale.setScalar(170 + 110 * k);
+  });
   return (
     <>
       <directionalLight position={SUN_W.clone().multiplyScalar(10)} intensity={3.2} color="#fff4e6" />
-      <ambientLight intensity={0.08} />
-      <sprite position={SUN_W.clone().multiplyScalar(900)} scale={160}>
-        <spriteMaterial map={assets!.glow} blending={THREE.AdditiveBlending} depthWrite={false} transparent color="#fff0d8" />
+      <ambientLight intensity={0.05} />
+      <sprite position={SUN_W.clone().multiplyScalar(900)} scale={150}>
+        <spriteMaterial map={assets!.glow} blending={THREE.AdditiveBlending} depthWrite={false} transparent color="#fff2dc" />
+      </sprite>
+      <sprite ref={burst} position={SUN_W.clone().multiplyScalar(899)} scale={300}>
+        <spriteMaterial map={assets!.burst} blending={THREE.AdditiveBlending} depthWrite={false} transparent opacity={0.3} color="#fff0d8" />
       </sprite>
     </>
   );
@@ -287,18 +317,21 @@ function Earth() {
       void main(){
         vec3 n = normalize(vN); vec3 v = normalize(cameraPosition - vW);
         float d = dot(n, uSun);
-        float day = smoothstep(-0.10, 0.22, d);
+        float day = smoothstep(-0.10, 0.10, d);                         // soft terminator, ~6 degrees
         vec3 dayC = texture2D(uDay, vUv).rgb;
+        float water = smoothstep(0.38, 0.45, texture2D(uWater, vUv).r);
+        dayC = mix(dayC, dayC * vec3(0.78, 0.86, 1.0), water * 0.35);    // deep navy oceans
+        dayC = mix(vec3(dot(dayC, vec3(0.3, 0.59, 0.11))), dayC, 1.15);
         vec3 nightC = texture2D(uNight, vUv).rgb;
         float cl = texture2D(uClouds, vUv + vec2(uShift, 0.)).r;
-        vec3 lit = dayC * (0.03 + 1.25*max(d, 0.0)) * (1.0 - cl*0.4);
-        float city = smoothstep(0.12, 0.55, max(nightC.r, nightC.g));
-        vec3 lights = nightC * city * vec3(1.8, 1.35, 0.8) * 3.2 * (1.0 - day) * (1.0 - cl*0.7) + nightC*0.04*(1.0-day);
-        float water = smoothstep(0.38, 0.45, texture2D(uWater, vUv).r);
+        float cs = texture2D(uClouds, vUv + vec2(uShift + 0.0015, 0.0008)).r;   // faint cloud shadow, offset
+        vec3 lit = dayC * max(d, 0.0) * 1.3 * (1.0 - 0.4 * cs) + dayC * 0.04;    // + faint earthshine
+        float city = pow(max(nightC.r, max(nightC.g, nightC.b)), 1.4);
+        vec3 lights = city * vec3(1.0, 0.8, 0.53) * 2.6 * (1.0 - smoothstep(-0.18, 0.02, d)) * (1.0 - 0.65 * cl);  // warm #ffcc88
         vec3 h = normalize(uSun + v);
-        float spec = pow(max(dot(n, h), 0.0), 70.0) * water * day * 1.1;
-        float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-        vec3 col = lit + lights + spec*vec3(1.0, 0.92, 0.8) + rim*vec3(0.2, 0.45, 1.0)*(0.08 + 0.9*day);
+        float nh = max(dot(n, h), 0.0);
+        float spec = (pow(nh, 400.0) * 0.4 + pow(nh, 60.0) * 0.05) * water * day * (1.0 - cl);
+        vec3 col = lit + lights + spec * vec3(1.0, 0.95, 0.88);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -308,13 +341,28 @@ function Earth() {
     vertexShader: earthVS,
     fragmentShader: `uniform sampler2D uClouds; uniform vec3 uSun; varying vec2 vUv; varying vec3 vN; varying vec3 vW;
       void main(){ float c = texture2D(uClouds, vUv).r; float d = dot(normalize(vN), uSun);
-        float lit = 0.04 + 1.1*smoothstep(-0.15, 0.4, d);
-        gl_FragColor = vec4(vec3(lit), c*0.92*(0.25 + 0.75*smoothstep(-0.25, 0.1, d)));
+        float light = smoothstep(-0.12, 0.25, d);
+        vec3 col = mix(vec3(0.015), vec3(1.0, 0.98, 0.95) * (0.2 + 0.95 * max(d, 0.0)), light);
+        col = mix(col, col * vec3(1.0, 0.7, 0.48), smoothstep(0.25, 0.0, d) * light);   // warm at sunrise
+        gl_FragColor = vec4(col, min(c, 1.0) * 0.85);
         #include <colorspace_fragment>
       }`,
     transparent: true, depthWrite: false,
   }), [a]);
   const clouds = useRef<THREE.Mesh>(null);
+  // swap in the 4k NASA maps after the first frames (high quality only); 2k stays the fallback
+  useEffect(() => {
+    if (story.quality === "low") return;
+    let alive = true;
+    const h = setTimeout(() => loadHd().then((hd) => {
+      if (!alive || story.quality === "low") return;
+      mat.uniforms.uDay.value = hd.day;
+      mat.uniforms.uNight.value = hd.night;
+      mat.uniforms.uClouds.value = hd.clouds;
+      cloudMat.uniforms.uClouds.value = hd.clouds;
+    }).catch(() => undefined), 1500);
+    return () => { alive = false; clearTimeout(h); };
+  }, [mat, cloudMat]);
   useFrame((s) => {
     const shift = s.clock.elapsedTime * 0.0016;
     mat.uniforms.uShift.value = -shift / (2 * Math.PI);
@@ -322,8 +370,8 @@ function Earth() {
   });
   return (
     <>
-      <mesh material={mat}><sphereGeometry args={[1, 128, 64]} /></mesh>
-      <mesh ref={clouds} material={cloudMat}><sphereGeometry args={[1.008, 96, 48]} /></mesh>
+      <mesh material={mat}><sphereGeometry args={[1, 192, 96]} /></mesh>
+      <mesh ref={clouds} material={cloudMat}><sphereGeometry args={[1.006, 160, 80]} /></mesh>
     </>
   );
 }
@@ -334,13 +382,17 @@ function Atmosphere() {
     vertexShader: `varying vec3 vN; varying vec3 vW; void main(){ vN = normalize(mat3(modelMatrix)*normal); vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `uniform vec3 uSun; varying vec3 vN; varying vec3 vW;
       void main(){ vec3 v = normalize(cameraPosition - vW); vec3 n = normalize(vN);
-        float f = pow(clamp(1.0 + dot(v, n) * 1.0, 0.0, 1.0), 0.0);
-        float rim = pow(clamp(0.72 + dot(v, n), 0.0, 1.0), 5.0);
-        float sun = 0.25 + 0.95*smoothstep(-0.45, 0.35, dot(n, uSun));
-        gl_FragColor = vec4(vec3(0.28, 0.58, 1.0) * rim * sun * 2.2 * f, rim * sun); }`,
-    side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        float edge = 1.0 - abs(dot(v, n));
+        float band = smoothstep(0.6, 0.93, edge) * (1.0 - smoothstep(0.965, 1.0, edge));
+        float d = dot(n, uSun);
+        float lit = smoothstep(-0.22, 0.2, d);
+        float dusk = exp(-pow(d / 0.09, 2.0));                      // a thin orange line where the Sun is rising
+        vec3 col = mix(vec3(1.0, 0.52, 0.22), vec3(0.66, 0.8, 1.0), smoothstep(-0.02, 0.25, d));
+        float a = band * max(lit * 0.32, dusk * 0.35);
+        gl_FragColor = vec4(col, a); }`,
+    side: THREE.BackSide, transparent: true, depthWrite: false,
   }), []);
-  return <mesh material={mat}><sphereGeometry args={[1.07, 96, 48]} /></mesh>;
+  return <mesh material={mat}><sphereGeometry args={[1.022, 160, 80]} /></mesh>;
 }
 
 // ------------------------------------------------------------------------------------------------ the debris cloud
@@ -460,35 +512,11 @@ function EarthSystem({ sky, low }: { sky: Sky; low: boolean }) {
 
 // ------------------------------------------------------------------------------------------------ the near miss
 
-function satellite(body: string): THREE.Group {
-  const g = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: body, metalness: 0.85, roughness: 0.32, emissive: body, emissiveIntensity: 0.06 });
-  const panel = new THREE.MeshStandardMaterial({ color: "#1b3f9e", metalness: 0.4, roughness: 0.25, emissive: "#0a2a8a", emissiveIntensity: 0.35 });
-  const frame = new THREE.MeshStandardMaterial({ color: "#c9ccd6", metalness: 0.9, roughness: 0.3 });
-  const bus = new THREE.Mesh(new THREE.BoxGeometry(1, 0.7, 0.7), gold);
-  g.add(bus);
-  for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 6), frame);
-    arm.rotation.z = Math.PI / 2;
-    arm.position.x = side * 0.75;
-    g.add(arm);
-    const p = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.03, 0.75), panel);
-    p.position.x = side * 1.95;
-    g.add(p);
-  }
-  const dish = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 16, 1, true), frame);
-  dish.position.set(0, 0.5, 0);
-  dish.rotation.x = Math.PI;
-  g.add(dish);
-  g.scale.setScalar(0.0032);
-  return g;
-}
-
 type LineRef = { geometry: { setPositions: (p: number[]) => void }; material: { dashOffset: number; color: THREE.Color; opacity: number } };
 
-function NearMiss() {
-  const satA = useMemo(() => satellite("#d9b45a"), []);
-  const satB = useMemo(() => satellite("#c8cdd8"), []);
+function NearMiss({ names }: { names: [string, string] }) {
+  const satA = useMemo(() => satellite(names[0]), [names]);
+  const satB = useMemo(() => satellite(names[1]), [names]);
   const ring = useRef<THREE.Mesh>(null);
   const link = useRef<LineRef>(null);
   const arc = useRef<LineRef>(null);
@@ -519,14 +547,16 @@ function NearMiss() {
     satB.lookAt(B.clone().add(dirB));
     satA.rotateY(Math.PI / 2);
     satB.rotateY(Math.PI / 2);
+    satA.rotateX(Math.sin(t * 0.21) * 0.08);
+    satB.rotateZ(Math.sin(t * 0.17 + 1) * 0.1);
     const pulse = 1 + 0.18 * Math.sin(t * 7);
     if (ring.current) {
       ring.current.position.copy(A.clone().add(B).multiplyScalar(0.5));
       ring.current.quaternion.copy(camera.quaternion);
-      ring.current.scale.setScalar(0.0055 * pulse * (0.6 + 0.4 * vis));
+      ring.current.scale.setScalar(0.0055 * (1 + 0.06 * (pulse - 1)) * (0.6 + 0.4 * vis));
       const m = ring.current.material as THREE.MeshBasicMaterial;
       m.color.copy(red).lerp(green, dodge);
-      m.opacity = vis * (0.55 + 0.35 * Math.sin(t * 7));
+      m.opacity = vis * (0.85 + 0.15 * Math.sin(t * 5));
     }
     if (link.current) {
       link.current.geometry.setPositions([A.x, A.y, A.z, B.x, B.y, B.z]);
@@ -549,10 +579,11 @@ function NearMiss() {
     <group ref={group} visible={false}>
       <primitive object={satA} />
       <primitive object={satB} />
-      <pointLight position={SUN_W.clone().multiplyScalar(5)} intensity={0} />
+      <hemisphereLight args={["#0a0f18", "#3b6fb8", 1.6]} />
+      <directionalLight position={SUN_W.clone().multiplyScalar(-10).add(new THREE.Vector3(0, 4, 0))} intensity={0.35} color="#9ab8e6" />
       <mesh ref={ring}>
-        <ringGeometry args={[0.86, 1, 64]} />
-        <meshBasicMaterial color="#FBBF24" transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+        <ringGeometry args={[0.975, 1, 128]} />
+        <meshBasicMaterial color="#FBBF24" transparent depthWrite={false} depthTest={false} side={THREE.DoubleSide} toneMapped={false} />
       </mesh>
       <Line ref={link as never} points={[[0, 0, 0], [0, 0, 1e-4]]} color="#FBBF24" lineWidth={1.6} dashed dashSize={0.0006} gapSize={0.0004} transparent toneMapped={false} />
       <Line ref={arc as never} points={Array.from({ length: 25 }, () => [0, 0, 0] as [number, number, number])} color="#2dff8a" lineWidth={2.4} transparent opacity={0} toneMapped={false} />
@@ -636,7 +667,7 @@ export default function Scene({ sky, st, onSlow }: { sky: Sky; st: Story; onSlow
   }, [st]);
   return (
     <Canvas
-      dpr={low ? 1 : [1, 1.6]}
+      dpr={low ? 1 : [1, 1.75]}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       camera={{ fov: 45, near: 0.5, far: 2500, position: [0, 6, 78] }}
       onCreated={({ gl }) => gl.setClearColor("#02030a")}
@@ -647,14 +678,13 @@ export default function Scene({ sky, st, onSlow }: { sky: Sky; st: Story; onSlow
       <Sun />
       <EarthSystem sky={sky} low={low} />
       <Atmosphere />
-      <NearMiss />
+      <NearMiss names={[st.pair.name_1 ?? "", st.pair.name_2 ?? ""]} />
       <HoloCards />
       <FpsMonitor onSlow={onSlow} />
-      <EffectComposer multisampling={0} enableNormalPass={false}>
-        <Bloom mipmapBlur intensity={1.05} luminanceThreshold={0.32} luminanceSmoothing={0.35} />
-        <ChromaticAberration offset={new THREE.Vector2(low ? 0 : 0.0007, low ? 0 : 0.0007)} radialModulation={false} modulationOffset={0} />
-        <Noise opacity={low ? 0 : 0.035} premultiply />
-        <Vignette offset={0.28} darkness={0.78} />
+      <EffectComposer multisampling={low ? 0 : 4} enableNormalPass={false}>
+        <Bloom mipmapBlur intensity={0.6} luminanceThreshold={0.75} luminanceSmoothing={0.2} />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+        <Vignette offset={0.32} darkness={0.5} />
       </EffectComposer>
     </Canvas>
   );

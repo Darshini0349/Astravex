@@ -1098,7 +1098,14 @@ body {
   border: 1px solid rgba(255, 45, 70, 0.55); border-radius: 6px; padding: 2px 6px; transform: translateY(-26px); opacity: 0.75; }
 .tca-tag.on { opacity: 1; border-color: #ff2d46; box-shadow: 0 0 12px rgba(255, 45, 70, 0.6); }
 .tca-tag.here { background: rgba(255, 45, 70, 0.9); color: #fff; }
-.obj-tag { white-space: nowrap; font-size: 10px; color: #ffb3bb; transform: translate(0, 14px); }
+.obj-tag { white-space: nowrap; font-size: 11px; font-weight: 600; color: #ffc2c9; text-shadow: 0 1px 3px #000; transform: translate(0, 30px); }
+.tca-tag.soon { opacity: 1; box-shadow: 0 0 14px rgba(255, 181, 71, 0.55); }
+.tca-tag.here { animation: tca-flash 0.9s ease-out 1; }
+@keyframes tca-flash { 0% { box-shadow: 0 0 0 0 rgba(255, 45, 70, 0.95); } 100% { box-shadow: 0 0 0 14px rgba(255, 45, 70, 0); } }
+.tca-extra { display: block; font-weight: 700; color: #fff; }
+.tca-extra:empty { display: none; }
+.sep-tag { white-space: nowrap; font-size: 11px; font-weight: 700; color: #fff; background: rgba(0, 0, 0, 0.6); padding: 1px 6px; border-radius: 6px; border: 1px dashed rgba(255, 255, 255, 0.6); }
+.sep-tag:empty { display: none; }
 
 /* Collision report: print a clean white page with only the report */
 @media print {

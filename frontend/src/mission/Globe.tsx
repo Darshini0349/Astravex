@@ -15,7 +15,7 @@ const toScene = (x: number, y: number, z: number, out = new THREE.Vector3()) => 
 
 // ------------------------------------------------------------------------------------------------ textures
 
-interface Tex { day: THREE.Texture; night: THREE.Texture; water: THREE.Texture; clouds: THREE.Texture }
+export interface Tex { day: THREE.Texture; night: THREE.Texture; water: THREE.Texture; clouds: THREE.Texture }
 const loader = new THREE.TextureLoader();
 const load = (u: string, srgb: boolean) => loader.loadAsync(u).then((t) => {
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -47,15 +47,15 @@ export function loadHdTextures(): Promise<Tex> {
 const earthVS = `varying vec2 vUv; varying vec3 vN; varying vec3 vW;
   void main(){ vUv = uv; vN = normalize(mat3(modelMatrix)*normal); vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`;
 
-const sunVec = new THREE.Vector3();
-function updateSun(t: number) {
+export const sunVec = new THREE.Vector3();
+export function updateSun(t: number) {
   const [x, y, z] = sunEcef(t);
   toScene(x * EARTH_KM, y * EARTH_KM, z * EARTH_KM, sunVec).normalize();
 }
 
 const cloudSpin = { value: 0 };
 
-function Earth({ tex, glow }: { tex: Tex; glow: boolean }) {
+export function Earth({ tex, glow }: { tex: Tex; glow: boolean }) {
   const mat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: { uDay: { value: tex.day }, uNight: { value: tex.night }, uWater: { value: tex.water }, uClouds: { value: tex.clouds },
       uSun: { value: sunVec }, uSpin: cloudSpin, uShadow: { value: 1 } },

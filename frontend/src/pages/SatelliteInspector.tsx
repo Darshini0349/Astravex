@@ -476,7 +476,7 @@ export default function SatelliteInspector() {
             <section className="panel p-5">
               <h3 className="text-base font-semibold">3-D focus view</h3>
               <p className="mb-3 text-xs text-ink-2">Centred on this satellite; drag to orbit, scroll to zoom, play to watch the next 48 h.</p>
-              {!tl ? <Loading /> : <Suspense fallback={<Loading />}><FocusView tl={tl} nearest={near} highlight={picked?.norad_id ?? null} jumpTo={jumpTo} /></Suspense>}
+              {!tl ? <Loading /> : <Suspense fallback={<Loading />}><FocusView tl={tl} nearest={near} highlight={picked?.norad_id ?? null} jumpTo={jumpTo} primaryName={d?.name} primaryKind={d?.kind} /></Suspense>}
             </section>
             <NearestNow n={near} />
           </div>
